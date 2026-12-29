@@ -1,0 +1,13 @@
+oshaberi-cores3
+Copyright 2026 ultrathink75
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+This project includes code derived from openai-live-esp32
+(https://github.com/openai/openai-live-esp32), Copyright 2026 OpenAI,
+licensed under the Apache License, Version 2.0. The derived files have been
+modified. The original NOTICE is kept in
+licenses/openai-live-esp32-NOTICE.txt.
+
+Fonts, icons, and other third-party components keep their own licenses.
+See THIRD_PARTY_NOTICES.md and the licenses directory.

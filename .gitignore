@@ -1,0 +1,10 @@
+# APIキーやWi-Fiのパスワードなど、公開してはいけないもの
+settings.toml
+backup.bin
+write.log
+log-*.txt
+
+# build.sh で作るもの
+firmware/
+
+__pycache__/

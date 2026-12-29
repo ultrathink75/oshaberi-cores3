@@ -1,0 +1,4 @@
+# Windowsでも改行をLFのままにする。CRLFに変わると、sdk.patch を当てられず、build.sh も動かない。
+* text=auto eol=lf
+*.a binary
+*.png binary

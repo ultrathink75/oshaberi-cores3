@@ -1,0 +1,30 @@
+# M5Stack CoreS3 LITE の設定
+#
+# settings.example.toml はひな型です。settings.toml という名前で写し、
+# そちらを書き換えてください。変えたら「uv run write.py settings」で本体に反映します。
+#
+# settings.toml にはAPIキーが入ります。人に渡したり、公開したりしないでください。
+
+# ── 必ず書き換える ──
+
+# OpenAIのAPIキー（sk- で始まる文字）
+openai_api_key = 'ここにAPIキー'
+
+# ── そのままでも動く ──
+
+# Wi-Fiの名前とパスワード（2.4GHzのWi-Fiだけ使えます）
+# 空のままなら、本体の画面で選びます。自宅のWi-Fiは、ここに書いておくと楽です。
+wifi_name = ''
+wifi_password = ''
+
+# はじめの声。harema（女性）、shida（男性）、marin（OpenAIの標準の声）
+# 本体の画面でも変えられます。あとからここを書き換えると、そちらに変わります。
+voice = 'harema'
+
+# true なら、画面の映像を鏡のように左右逆に映します。false なら、そのままの向きです。
+# AIには、どちらでも正しい向きで届きます。
+mirror = true
+
+# 話し方の追加の指示。例：'関西弁で、元気に話してください。'
+# 「会話」と「英会話」のモードで使います。「通訳」では使いません。
+style = ''
