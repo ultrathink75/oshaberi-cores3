@@ -9,6 +9,7 @@ OpenAIのサンプル [openai-live-esp32](https://github.com/openai/openai-live-
 | `build.sh` | サンプルを取ってきて、変更とアプリを加え、ビルドする |
 | `write.py` | 本体への書き込み、設定の反映、記録の保存 |
 | `font/make_font.sh` | 字幕のフォントを作り直す |
+| `shop.py` | 画面での同意が要る、お店のWi-Fiのまねをする。`--email` を付けると、確認のメールのリンクを押す方式のまねをする。[家で試す](usage.md#お店に行く前に家で試す)ときに使う |
 
 ## 直すとき
 
@@ -40,7 +41,7 @@ OpenAIのサンプル [openai-live-esp32](https://github.com/openai/openai-live-
 | `Clock.cpp` | 時計を合わせ、今の日時を日本語にする処理 |
 | `Screen.cpp` | はじめの画面、話すときの画面、字幕の折り返しと行送り、タイマーの知らせ、画面の消灯、電源を自動で切る処理 |
 | `SettingsPage.cpp` | 声の種類、声での割り込み、検索エラーを避けるか、音量、明るさを変える画面。「電源を切る」もここにある |
-| `WifiPages.cpp` | Wi-Fiを選ぶ画面。QRコードを写す画面と、文字を入れるキーもここにある |
+| `WifiPages.cpp` | Wi-Fiを選ぶ画面。QRコードを写す画面、文字を入れるキー、スマートフォンで同意する画面もここにある |
 | `QrReader.cpp` | カメラの映像からQRコードを探し、書かれている文字を取り出す |
 | `WifiCode.cpp` | その文字から、Wi-Fiの名前とパスワードを取り出す |
 | `Ui.cpp` | 画面の部品を作る共通の関数 |
@@ -54,6 +55,7 @@ OpenAIのサンプル [openai-live-esp32](https://github.com/openai/openai-live-
 | `Load.cpp` | 本体の忙しさと、失われた音の数を測って、記録に出す処理 |
 | `Bus.cpp` | 本体の中の部品との通信が失敗したとき、再起動せずにやり直す処理 |
 | `Wifi.cpp` | Wi-Fiを探す、つなぐ、覚える処理 |
+| `Consent.cpp` | 画面での同意が要るWi-Fiを見分け、同意の画面を開くスマートフォンの通信を中継する処理 |
 | `Settings.cpp` | 設定の読み込みと保存 |
 | `noto_sans_jp.c` | 字幕のフォント（Noto Sans JP Medium、22px） |
 | `camera_icons.c` | カメラの絵（Font Awesome Free） |
@@ -61,6 +63,16 @@ OpenAIのサンプル [openai-live-esp32](https://github.com/openai/openai-live-
 `Audio.cpp`、`Camera.cpp`、`Video.cpp` は、OpenAIのサンプルの同じ名前のファイルをもとに、書き直したものです。`VideoColor.hpp` は、サンプルの `VideoPixels.hpp` をもとにしています。
 
 `app/esp_aec` はエコーを取り除くEspressifの公式部品、`app/quirc` はQRコードを読む部品です。どちらも、ビルドの設定ファイルのほかは、もとの中身を変えていません。
+
+## 画面での同意が要るWi-Fiのしくみ
+
+1. Wi-Fiにつながると、`Consent.cpp` が確認用のページ（`http://connectivitycheck.gstatic.com/generate_204`）を読みます。Androidが使っているものと同じです。中身のない返事（204）なら使える、別のページに回されたら同意が要る、返事がなければ分からない（これまでどおり、使えるとみなす）と決めます。
+2. 同意の画面を開くと、お店のWi-Fiにつながったまま、本体のWi-Fiも出します（`WIFI_MODE_APSTA`）。スマートフォンの通信は、ESP-IDFのNAPTで、本体の番地に付け替えて中継します。名前を調べる相手（DNSサーバー）も、お店のものを使わせます。
+3. 3秒ごとに確認用のページを読みます。使えるようになっても、スマートフォンがつながっている間は、中継を続けます。確認のメールのリンクを押すまで、仮に使わせるWi-Fiがあるためです。スマートフォンが離れて4秒たつか、「終わる」を押すか、同意の画面を開いて15分たつと、本体のWi-Fiを止めます。仮の時間が切れて、また同意が要るようになったら、QRコードを出し直します。
+
+鍵のないWi-Fiと、同意が要ったWi-Fiでは、つながっている間も15秒ごとに確かめます。家のWi-Fiやテザリングでは、つないだときの1回だけです。
+
+中継できるのは、同意の画面を出している間だけです。本体のWi-Fiにはパスワードを付け、1台しかつなげません。同意が済むまで外に出られないことは、お店のWi-Fiの側の仕組みに任せていて、本体では通信の中身を選んでいません。
 
 ## もとにしたサンプルのしくみ
 

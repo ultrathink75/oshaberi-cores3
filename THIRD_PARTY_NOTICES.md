@@ -23,7 +23,7 @@
 | ESP-IDF 5.5.6 | Apache License 2.0 と、中の部品ごとのライセンス |
 | openai-live-esp32 | Apache License 2.0。中の部品は[OpenAIの一覧](https://github.com/openai/openai-live-esp32/blob/main/THIRD_PARTY_NOTICES.md)に従う |
 | Mbed TLS、libSRTP、usrsctp | Apache License 2.0、BSD-3-Clause、BSD-3-Clause |
-| LVGL 9.6.0 | MIT。中のフォント（Montserrat、Font Awesome）は SIL Open Font License 1.1 |
+| LVGL 9.6.0 | MIT。QRコードを作る部品（QR Code generator、Project Nayuki）も MIT。中のフォント（Montserrat、Font Awesome）は SIL Open Font License 1.1 |
 | `esp_audio_codec`、`esp_video`、`esp_new_jpeg` | Espressifのライセンス。**Espressifの製品で使う場合に限ります** |
 | `esp_h264` | Apache License 2.0。圧縮の処理は、Ciscoの [OpenH264](https://github.com/cisco/openh264)（BSD-2-Clause）をもとにしている |
 | `m5stack_core_s3` など、Espressifのほかの部品 | Apache License 2.0 |

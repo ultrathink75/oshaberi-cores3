@@ -112,6 +112,10 @@ def read_settings():
     def size(value):
         return len(value.encode())
 
+    def is_address(value):
+        return re.fullmatch(r"(\d{1,3})(\.\d{1,3}){3}", value, re.ASCII) and all(
+            int(part) < 256 for part in value.split("."))
+
     data = {
         "wifi_name": check("wifi_name", str, lambda v: size(v) <= 32 and "ここに" not in v,
                            "Wi-Fiの名前を入れます。本体の画面で選ぶなら '' にします。"),
@@ -130,6 +134,10 @@ def read_settings():
     # 音量は本体の画面で変える。volume の行があれば、はじめの値として渡す。
     if "volume" in s:
         data["volume"] = check("volume", int, lambda v: 0 <= v <= 100, "0〜100の数を入れます。")
+    # お店のWi-Fiのまねを試すとき（shop.py）だけ書く。
+    if s.get("trial_dns"):
+        data["trial_dns"] = check("trial_dns", str, is_address,
+                                  "shop.py の画面に出た番地を入れます。使わないなら、行ごと消します。")
     if not data["wifi_name"]:
         data["wifi_password"] = ""
     body = json.dumps(data, ensure_ascii=False).encode()

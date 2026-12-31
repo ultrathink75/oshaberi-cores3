@@ -59,6 +59,7 @@ bool load_written() {
     // mirror が書かれていなければ、true にする。
     settings.mirror =
         !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(root, "mirror"));
+    copy(root, "trial_dns", settings.trial_dns); // なければ、空のまま
     // 音量が書かれていれば、はじめの値として使う。
     const auto *volume = cJSON_GetObjectItemCaseSensitive(root, "volume");
     if (cJSON_IsNumber(volume))

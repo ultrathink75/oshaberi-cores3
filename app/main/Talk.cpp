@@ -300,6 +300,12 @@ Talk talk_update(uint32_t untouched_ms) {
       stop("30分さわらなかったので、\n止めました。");
   }
 
+  // 同意しても、しばらくすると、また同意が要るようになるWi-Fiがある。
+  // 同意には時間がかかるので、つなぎ直しを続けずに、いったん止める。
+  char name[33];
+  if (wanted && wifi_state(name) == WifiState::CONSENT)
+    stop(talked ? "Wi-Fiの同意が切れたので、\n会話を止めていました。" : nullptr);
+
   switch (phase) {
   case Phase::NONE:
     if (wanted)

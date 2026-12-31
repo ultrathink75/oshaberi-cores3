@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "Wifi.hpp"
 #include "Clock.hpp"
+#include "Consent.hpp"
 #include "Settings.hpp"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -14,6 +15,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "live_esp32.h"
+#include "lwip/dns.h"
 #include "nvs.h"
 #include <algorithm>
 #include <atomic>
@@ -26,6 +28,10 @@ constexpr size_t KNOWN_MAX = 8, NEARBY_MAX = 40;
 constexpr EventBits_t GOT_IP = 1, LOST = 2;
 constexpr int64_t JOIN_LIMIT_US = 20 * 1000000LL; // つながるのを待つ時間
 constexpr int64_t ROUND_US = 3 * 1000000LL; // 探し直すまでの間隔
+// 同意が要るWi-Fiで、インターネットが使えるかを確かめる間隔。
+// 同意しても、1時間ほどで切れるお店がある。
+constexpr int64_t CHECK_US = 15 * 1000000LL;
+constexpr int64_t CHECK_SOON_US = 3 * 1000000LL; // 同意を待っている間
 
 struct Network {
   char name[33];
@@ -41,6 +47,8 @@ struct Request {
 QueueHandle_t requests;
 EventGroupHandle_t events;
 std::atomic<bool> online{false}, manual{false}, resting{false};
+std::atomic<bool> blocked{false}; // つながっているが、同意がまだ
+std::atomic<bool> relay_wanted{false};
 std::atomic<int> lost_reason{0};
 
 std::mutex guard; // ここから下の6つは、画面の処理からも使われる
@@ -116,6 +124,57 @@ void load_known() {
     nvs_commit(nvs);
   }
   nvs_close(nvs);
+}
+
+// ── 同意が要るWi-Fi ──
+esp_netif_t *station;
+int64_t next_check = 0; // 次に、インターネットが使えるかを確かめる
+bool relaying = false;  // 本体のWi-Fiを出している
+bool watch = false;     // つながっている間も、確かめ続ける
+
+// 覚えている名前の答えを捨てる。同意の前は、同意の画面の番地に差しかえられた
+// 答えが届くことがある。残っていると、同意のあとも、そこへつなぎに行ってしまう。
+void forget_names() {
+  esp_netif_tcpip_exec(
+      [](void *) {
+        dns_clear_cache();
+        return ESP_OK;
+      },
+      nullptr);
+}
+// インターネットが使えるかを確かめる。ふつうのWi-Fiでは、つないだときの1回だけ。
+// 鍵のないWi-Fiと、1度でも同意が要ったWi-Fiでは、つながっている間も続ける。
+void check_internet() {
+  if (blocked)
+    forget_names();
+  const auto found = internet_check();
+  if (online && found != Internet::UNKNOWN &&
+      blocked != (found == Internet::CONSENT)) {
+    blocked = !blocked;
+    watch = true;
+    ESP_LOGI(TAG, "%s (stack %u left)",
+             blocked ? "Consent needed" : "Internet is open",
+             unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+    if (!blocked) {
+      forget_names();
+      clock_sync();
+    }
+    live_esp32_network_changed(!blocked);
+  }
+  next_check =
+      watch ? esp_timer_get_time() + (relaying ? CHECK_SOON_US : CHECK_US)
+            : INT64_MAX;
+}
+void update_relay() {
+  const bool relay = relay_wanted && online;
+  if (relay == relaying)
+    return;
+  relaying = relay;
+  next_check = 0;
+  if (relay)
+    relay_start(station);
+  else
+    relay_stop();
 }
 
 // ── 探す、つなぐ ──
@@ -206,6 +265,9 @@ JoinResult join(const Network &network, bool again = false) {
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(100)); // 前の接続が切れた知らせを、先に受け取る
     xEventGroupClearBits(events, GOT_IP | LOST);
+    blocked = false;
+    next_check = 0;
+    watch = !*network.password || (again && watch);
     if (esp_wifi_set_config(WIFI_IF_STA, &config) != ESP_OK ||
         esp_wifi_connect() != ESP_OK)
       break;
@@ -267,8 +329,11 @@ void serve(Request &request) {
     if (const auto *saved = find_known(network.name))
       network = *saved;
   outcome = join(network);
-  if (outcome == JoinResult::OK)
+  if (outcome == JoinResult::OK) {
     remember(network);
+    if (!*network.password) // 同意が要るかを確かめてから、画面に知らせる
+      check_internet();
+  }
   std::lock_guard lock(guard);
   if (request.number == join_number)
     result = outcome;
@@ -281,7 +346,9 @@ void run(void *) {
   bool lost = false;    // つながっていたのに、切れた
   for (;;) {
     Request request;
-    if (xQueueReceive(requests, &request, pdMS_TO_TICKS(250))) {
+    const bool asked = xQueueReceive(requests, &request, pdMS_TO_TICKS(250));
+    update_relay();
+    if (asked) {
       serve(request);
       restart = true;
       continue;
@@ -289,6 +356,10 @@ void run(void *) {
     if (online || manual || resting) {
       restart = true;
       lost = online;
+      if (resting && next_check != INT64_MAX)
+        next_check = 0; // 画面を点けたら、すぐに確かめる
+      else if (online && esp_timer_get_time() >= next_check)
+        check_internet();
       continue;
     }
     if (restart) {
@@ -306,8 +377,20 @@ void run(void *) {
     next_round = esp_timer_get_time() + ROUND_US;
   }
 }
+// お店のWi-Fiのまねを試すとき（shop.py）は、名前を調べる相手を替える。
+// 相手が動いていなければ、もとのDNSサーバーが使われる。
+void use_trial_dns() {
+  esp_netif_dns_info_t trial{}, usual{};
+  if (!*settings.trial_dns ||
+      esp_netif_str_to_ip4(settings.trial_dns, &trial.ip.u_addr.ip4) != ESP_OK)
+    return;
+  esp_netif_get_dns_info(station, ESP_NETIF_DNS_MAIN, &usual);
+  esp_netif_set_dns_info(station, ESP_NETIF_DNS_MAIN, &trial);
+  esp_netif_set_dns_info(station, ESP_NETIF_DNS_BACKUP, &usual);
+}
 void on_event(void *, esp_event_base_t base, int32_t id, void *data) {
   if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+    use_trial_dns();
     online = true;
     clock_sync();
     live_esp32_network_changed(true);
@@ -339,7 +422,7 @@ void wifi_init() {
   load_known();
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
-  esp_netif_create_default_wifi_sta();
+  station = esp_netif_create_default_wifi_sta();
   const wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&config));
   ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
@@ -355,12 +438,12 @@ void wifi_init() {
   ESP_ERROR_CHECK(esp_wifi_start());
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
   // 本体の保存領域に書くので、スタックは内蔵メモリに置く。
-  ESP_ERROR_CHECK(xTaskCreatePinnedToCore(run, "wifi", 6144, nullptr, 2,
+  ESP_ERROR_CHECK(xTaskCreatePinnedToCore(run, "wifi", 7168, nullptr, 2,
                                           nullptr, 1) == pdPASS
                       ? ESP_OK
                       : ESP_ERR_NO_MEM);
 }
-bool wifi_ready() { return online; }
+bool wifi_ready() { return online && !blocked; }
 bool wifi_full() { return full; }
 void wifi_rest(bool on) {
   resting = on;
@@ -371,6 +454,8 @@ WifiState wifi_state(char (&name)[33]) {
   strlcpy(name, state_name, sizeof(name));
   if (state == WifiState::ONLINE && !online)
     return WifiState::SEARCHING; // 切れた直後
+  if (state == WifiState::ONLINE && blocked)
+    return WifiState::CONSENT;
   return state;
 }
 
@@ -404,3 +489,4 @@ JoinResult wifi_join_result() {
   return result;
 }
 void wifi_cancel() { ask(Request::CANCEL); }
+void wifi_relay(bool on) { relay_wanted = on; }

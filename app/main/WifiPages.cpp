@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "WifiPages.hpp"
 #include "Camera.hpp"
+#include "Consent.hpp"
 #include "QrReader.hpp"
 #include "Sound.hpp"
 #include "Ui.hpp"
@@ -26,6 +27,7 @@ enum Page {
   SCAN,     // カメラでQRコードを読む
   JOINING,  // つないでいる
   FAILED,   // 読んだQRコードでは、つながらなかった
+  CONSENT,  // 同意の画面を、スマートフォンで開く
 };
 // ボタンの処理の中では画面を作り替えず、次に出す画面を決めるだけにする。
 Page page = CLOSED, next_page = CLOSED;
@@ -41,7 +43,7 @@ char name[33], password[65]; // 入れている途中の文字。失敗しても
 bool by_hand = false;        // 名前も手で入れた
 bool scanned = false;        // 名前とパスワードを、QRコードから読んだ
 const char *problem;         // 前の失敗の説明
-int64_t joined_at, scan_until, note_until;
+int64_t joined_at, scan_until, note_until, consent_until;
 
 void go(Page to) {
   next_page = to;
@@ -65,9 +67,13 @@ lv_obj_t *new_message(int y, uint32_t color, const char *text) {
 void choose(lv_event_t *event) {
   const auto &network = list[size_t(lv_event_get_user_data(event))];
   char current[33];
-  if (wifi_state(current) == WifiState::ONLINE &&
-      !strcmp(current, network.name))
-    return go(CLOSED);
+  const auto state = wifi_state(current);
+  if (!strcmp(current, network.name)) {
+    if (state == WifiState::ONLINE)
+      return go(CLOSED);
+    if (state == WifiState::CONSENT)
+      return go(CONSENT);
+  }
   if (strcmp(name, network.name)) { // 別の相手なら、入れかけの文字は使わない
     strcpy(name, network.name);
     *password = 0;
@@ -116,7 +122,8 @@ void build_list() {
 void fill_list() {
   waiting = false;
   char current[33];
-  const bool online = wifi_state(current) == WifiState::ONLINE;
+  const auto state = wifi_state(current);
+  const bool online = state == WifiState::ONLINE || state == WifiState::CONSENT;
   show(message, list.empty());
   set_text(message, "使えるWi-Fiが\n見つかりません。");
   for (size_t i = 0; i < list.size(); ++i) {
@@ -281,7 +288,7 @@ void build_editor() {
   lv_obj_set_style_anim_duration(field, 500, CURSOR);
   lv_textarea_set_one_line(field, true);
   lv_textarea_set_max_length(field, page == NAME ? 32 : 64);
-  lv_textarea_set_placeholder_text(field, page == NAME ? "大文字と小文字も同じに"
+  lv_textarea_set_placeholder_text(field, page == NAME ? "大文字と小文字を区別して入力"
                                           : by_hand    ? "なければ空のまま"
                                                        : "8文字以上");
   lv_textarea_set_text(field, page == NAME ? name : password);
@@ -371,6 +378,96 @@ void build_failed() {
              "もう一度");
 }
 
+// ── 同意 ──
+// 本体のWi-FiのQRコードをスマートフォンで読むと、同意の画面が開く。
+// 同意の画面が自分から出ないスマートフォンのために、次に、開くためのQRコードを出す。
+// 確認のメールのリンクを押すと登録が終わるWi-Fiでは、メールを読めるように、
+// しばらく仮に使わせてくれる。その間も中継を続けるので、15分まで待つ。
+constexpr int64_t CONSENT_LIMIT_US = 900 * 1000000LL;
+// スマートフォンが本体のWi-Fiから離れてから、閉じるまでの時間。
+constexpr int64_t CONSENT_END_US = 4 * 1000000LL;
+constexpr const char *CONSENT_URL = "http://captive.apple.com/";
+lv_obj_t *paper, *code; // QRコードと、まわりの白い所
+lv_obj_t *done;         // 「終わる」。つながってから出す
+int64_t phone_left_at;  // スマートフォンが、本体のWi-Fiから離れた
+
+void build_consent() {
+  consent_until = esp_timer_get_time() + CONSENT_LIMIT_US;
+  joined_at = phone_left_at = 0;
+  new_button(panel, 4, 5, 62, 38, GRAY, [](lv_event_t *) { go(CLOSED); },
+             "戻る");
+  new_line(panel, 78, 11, 238, WHITE, "スマホで同意する");
+  paper = new_area(panel, 6, 50, 185, 185);
+  lv_obj_set_style_bg_color(paper, lv_color_white(), 0);
+  lv_obj_set_style_bg_opa(paper, LV_OPA_COVER, 0);
+  code = lv_qrcode_create(paper);
+  lv_qrcode_set_size(code, 145);
+  lv_obj_center(code);
+  show(paper, false);
+  done = new_button(panel, 92, 184, 136, 46, GREEN,
+                    [](lv_event_t *) { go(CLOSED); }, "終わる");
+  show(done, false);
+  message = new_message(20, WHITE, "準備しています");
+}
+void check_consent() {
+  const int64_t now = esp_timer_get_time();
+  char current[33];
+  const auto state = wifi_state(current);
+  lv_display_trigger_activity(nullptr); // さわらなくても、画面を消さない
+  if (now > consent_until)
+    return go(CLOSED);
+
+  if (state == WifiState::ONLINE) {
+    if (!joined_at) {
+      joined_at = now;
+      sound_check();
+      show(paper, false);
+      // スマートフォンがつないだままなら、確認のメールなどが残っているかもしれない。
+      const bool phone = relay_used();
+      show(done, phone);
+      set_text(message, phone ? "つながりました。\n確認のメールなどが残って\n"
+                                "いれば、スマホで続けます。\n済んだら、下を押します。"
+                              : "つながりました。");
+      set_color(message, GREEN);
+      lv_obj_set_width(message, 312);
+      lv_obj_align(message, LV_ALIGN_CENTER, 0, phone ? -10 : 20);
+    }
+    // スマートフォンが離れたら、終わったとみなして閉じる。
+    if (relay_used())
+      phone_left_at = 0;
+    else if (!phone_left_at)
+      phone_left_at = now;
+    else if (now - phone_left_at > CONSENT_END_US)
+      go(CLOSED);
+    return;
+  }
+  // 途中で切れたら、はじめの画面に戻る。戻ると、自動でつなぎ直す。
+  if (state != WifiState::CONSENT)
+    return go(CLOSED);
+  // 仮に使えた時間が終わったら、もう一度QRコードを出す。
+  if (joined_at) {
+    joined_at = phone_left_at = 0;
+    show(done, false);
+    set_color(message, WHITE);
+  }
+
+  const std::string wifi = relay_code();
+  if (wifi.empty())
+    return;
+  const std::string text = relay_used() ? CONSENT_URL : wifi;
+  static std::string drawn; // 今のQRコードの中身
+  if (lv_obj_is_visible(paper) && text == drawn)
+    return;
+  drawn = text;
+  lv_qrcode_set_data(code, text.c_str());
+  show(paper, true);
+  set_text(message, relay_used() ? "スマホの\n画面で\n同意する\n\n出なければ\nこれを読む"
+                                 : "スマホの\nカメラで\nこれを読み\nWi-Fiに\nつなぐ");
+  lv_obj_set_width(message, 118);
+  lv_obj_set_pos(message, 0, 0);
+  lv_obj_align(message, LV_ALIGN_RIGHT_MID, -4, 22);
+}
+
 // ── つないでいる間 ──
 void build_joining() {
   joined_at = 0;
@@ -389,6 +486,9 @@ void check_joining() {
   case JoinResult::WAITING:
     return;
   case JoinResult::OK:
+    char current[33];
+    if (wifi_state(current) == WifiState::CONSENT)
+      return go(CONSENT);
     if (!joined_at) {
       joined_at = esp_timer_get_time();
       set_text(message, "つながりました");
@@ -430,6 +530,7 @@ void rebuild() {
     lv_obj_delete(panel);
   panel = nullptr;
   wifi_manual(page != CLOSED);
+  wifi_relay(page == CONSENT);
   if (page == CLOSED) {
     list = {};
     return;
@@ -447,6 +548,8 @@ void rebuild() {
     return build_joining();
   case FAILED:
     return build_failed();
+  case CONSENT:
+    return build_consent();
   default:
     build_editor();
   }
@@ -454,6 +557,7 @@ void rebuild() {
 } // namespace
 
 void wifi_pages_open() { go(LIST); }
+void wifi_pages_consent() { go(CONSENT); }
 bool wifi_pages_update() {
   if (changed)
     rebuild();
@@ -463,5 +567,7 @@ bool wifi_pages_update() {
     check_scan();
   if (page == JOINING)
     check_joining();
+  if (page == CONSENT)
+    check_consent();
   return page != CLOSED;
 }

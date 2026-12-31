@@ -48,6 +48,10 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 # CONFIG_LWIP_SNTP_STARTUP_DELAY is not set
 # Accept a recovered media burst before the peer task drains the UDP socket.
 CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
+# 同意の画面を開くスマートフォンの通信を、お店のWi-Fiに中継する（Consent.cpp）。
+CONFIG_LWIP_IP_FORWARD=y
+CONFIG_LWIP_IPV4_NAPT=y
+CONFIG_LWIP_IPV4_NAPT_PORTMAP=n
 # QVGA video and snapshots share one sensor and DMA allocation.
 CONFIG_CAMERA_GC0308=y
 CONFIG_CAMERA_GC0308_DVP_RGB565_BE_320X240_20FPS=y
@@ -62,5 +66,7 @@ CONFIG_BSP_LCD_DRAW_BUF_HEIGHT=20
 CONFIG_BSP_LCD_DRAW_BUF_DOUBLE=y
 # 日本語フォントのデータが1MBを超えるため
 CONFIG_LV_FONT_FMT_TXT_LARGE=y
+# スマートフォンに読ませるQRコード
+CONFIG_LV_USE_QRCODE=y
 # 歯車や電池などの絵
 CONFIG_LV_FONT_MONTSERRAT_24=y

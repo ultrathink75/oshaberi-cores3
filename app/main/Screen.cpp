@@ -89,7 +89,7 @@ struct Overlay {
 } overlay[LINES_ON_VIDEO];
 lv_obj_t *overlay_areas[LINES_ON_VIDEO]; // それを出す場所
 lv_obj_t *canvas; // 字幕を絵にするときに、文字を描く所。画面には出さない
-lv_obj_t *button, *button_text; // 大きいボタン。「話す」か「続ける」
+lv_obj_t *button, *button_text; // 大きいボタン。「話す」「続ける」「スマホで同意」
 lv_obj_t *end_button;           // 「終わる」。止めている間だけ出す
 // 話すときに出すもの。sending は、映像を送っている間だけ出す赤い印。
 lv_obj_t *pause_button, *camera_button, *camera_icon, *sending, *condition;
@@ -326,6 +326,8 @@ const char *idle_text(const Talk &talk) {
     return wifi_full() ? "つなげる台数がいっぱいで、\nWi-Fiに断られました。"
                        : "Wi-Fiにつながっていません。\n"
                          "いちばん上で選んでください。";
+  case WifiState::CONSENT:
+    return "このWi-Fiを使うには、\n画面での同意が要ります。";
   case WifiState::ONLINE:
     break;
   }
@@ -590,8 +592,13 @@ void screen_init() {
                                                     LV_COLOR_FORMAT_ARGB8888, 0));
   show(canvas, false);
 
-  button = new_button(screen, 0, 0, 0, BIG, GREEN,
-                      [](lv_event_t *) { talk_start(); });
+  button = new_button(screen, 0, 0, 0, BIG, GREEN, [](lv_event_t *) {
+    char name[33];
+    if (wifi_state(name) == WifiState::CONSENT)
+      wifi_pages_consent();
+    else
+      talk_start();
+  });
   button_text = lv_label_create(button);
   end_button = new_button(screen, 8, 156, 96, BIG, WHITE,
                           [](lv_event_t *) { talk_end(); }, "終わる");
@@ -706,11 +713,14 @@ void screen_update(const Talk &talk) {
   }
 
   // 話していないときは下に大きいボタン、話すときは右上に小さいボタンを出す。
-  const bool ready = wifi_ready();
+  char name[33];
+  const bool consent = wifi_state(name) == WifiState::CONSENT;
+  const bool ready = consent || wifi_ready();
   static int shown = -1;
   const bool camera_shown = talk.on && settings.mode != Mode::INTERPRET;
   const int look = talk.on | talk.paused << 1 | ready << 2 | on_video << 3 |
-                   with_marks << 4 | picking << 5 | camera_shown << 6;
+                   with_marks << 4 | picking << 5 | camera_shown << 6 |
+                   consent << 7;
   if (look != shown) {
     shown = look;
     lv_obj_set_y(captions, with_marks ? 69 : 42);
@@ -727,7 +737,9 @@ void screen_update(const Talk &talk) {
     lv_obj_set_pos(button, talk.paused ? 112 : 68, 156);
     lv_obj_set_disabled(button, !ready);
     set_button_color(button, ready ? GREEN : GRAY);
-    set_text(button_text, talk.paused ? "続ける" : "話す");
+    set_text(button_text, consent       ? "スマホで同意"
+                          : talk.paused ? "続ける"
+                                        : "話す");
 
     show(pause_button, talk.on);
     show(camera_button, camera_shown);
@@ -748,8 +760,6 @@ void screen_update(const Talk &talk) {
   // 上のボタンでWi-Fiを選ぶ。つながっていないときは、緑にして目立たせる。
   show(wifi_button, !talk.on && *settings.api_key);
   if (!talk.on) {
-    char name[33];
-    wifi_state(name);
     set_text(wifi_text,
              ready ? ("Wi-Fi：" + printable(name)).c_str() : "Wi-Fiを選ぶ");
     static int color = -1;

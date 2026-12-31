@@ -11,6 +11,7 @@ struct Settings {
   char wifi_password[65];
   char api_key[257];
   char style[1025];  // 話し方の追加の指示。空でもよい
+  char trial_dns[16]; // お店のWi-Fiのまねを試すときの、相手の番地。ふだんは空
   bool mirror;      // 画面の映像を、鏡のように左右逆に映すか
 
   // 本体の画面で変える設定。
