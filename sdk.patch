@@ -1,25 +1,29 @@
 OpenAIのサンプル openai-live-esp32（https://github.com/openai/openai-live-esp32）の
-4d7aacd963479d09f14b685946e8e4d0c42b8fa2 に加える変更。build.sh が自動で加える。
+451481a016879d8263a62089fc7bbc002baef852 に加える変更。build.sh が自動で加える。
 もとのコードは Copyright 2026 OpenAI、変更は Copyright 2026 ultrathink75。どちらも Apache License 2.0（LICENSE）。
 packages/peer は libpeer（Copyright (c) 2021 sepfy、MIT、licenses/libpeer-LICENSE.txt）をもとにしている。
 
 diff --git a/components/live/include/live.h b/components/live/include/live.h
-index c84eb36..53c2f2a 100644
+index 0f65dcf..885376e 100644
 --- a/components/live/include/live.h
 +++ b/components/live/include/live.h
-@@ -15,9 +15,10 @@ extern "C" {
+@@ -15,13 +15,14 @@ extern "C" {
   * mutations until they return. All callback pointers are borrowed for the call.
   */
  #define LIVE_DEFAULT_MODEL "gpt-live-1.2"
 -#define LIVE_MAX_JSON_BYTES 16384
 +#define LIVE_MAX_JSON_BYTES 65536
+ /* Incoming events only. Matches the max-message-size in the SDP offer. */
+ #define LIVE_MAX_EVENT_BYTES 65536
+ /* Root, containers and scalars count once each. Object keys do not count. */
+ #define LIVE_MAX_EVENT_VALUES 4096
  #define LIVE_MAX_SDP_BYTES 8192
  #define LIVE_MAX_COMMENTARY_BYTES 256
 +#define LIVE_MAX_THINKING_BYTES 512
  #define LIVE_MIN_IDLE_TIMEOUT_S 5
  #define LIVE_MAX_IDLE_TIMEOUT_S 60
  
-@@ -74,6 +75,14 @@ typedef struct {
+@@ -78,6 +79,14 @@ typedef struct {
     * transcript activity and requires wake_on_speech. */
    bool wake_on_speech;
    unsigned idle_timeout_s;
@@ -34,16 +38,7 @@ index c84eb36..53c2f2a 100644
  } live_config_t;
  
  /* Configuration strings are copied. context remains application-owned. */
-@@ -113,7 +122,7 @@ live_result_t live_connection_answer(live_session_t *session, int http_status,
- 
- /* Feed one complete data-channel JSON message. Unknown events are forwarded
-  * unchanged. Commands require session.started; do not send session.start on
-- * the WebRTC data channel. Incoming payloads have a 16 KiB / 32-level bound. */
-+ * the WebRTC data channel. Incoming payloads have a 64 KiB / 32-level bound. */
- live_result_t live_session_receive(live_session_t *session, const char *json,
-                                    size_t length);
- live_result_t live_session_mute(live_session_t *session, bool muted);
-@@ -123,6 +132,10 @@ live_result_t live_session_mute(live_session_t *session, bool muted);
+@@ -128,6 +137,10 @@ live_result_t live_session_mute(live_session_t *session, bool muted);
   * No Responses delegation is needed. Call outside event callbacks. */
  live_result_t live_session_commentary(live_session_t *session,
                                        const char *text);
@@ -55,17 +50,17 @@ index c84eb36..53c2f2a 100644
   * The complete wire envelope must fit LIVE_MAX_JSON_BYTES. Does not continue
   * generation; submit every pending tool result before response_create. */
 diff --git a/components/live/live.c b/components/live/live.c
-index 1d37f79..41e374e 100644
+index bbe2f0c..8620837 100644
 --- a/components/live/live.c
 +++ b/components/live/live.c
-@@ -155,6 +155,23 @@ static bool add_developer_message(cJSON *session, const char *text) {
+@@ -172,6 +172,23 @@ static bool add_developer_message(cJSON *session, const char *text) {
           cJSON_AddStringToObject(part, "text", text);
  }
  
 +/* Append prior messages, in order, after any developer message. */
 +static live_result_t add_prior_input(cJSON *session, const char *json) {
 +  cJSON *prior = NULL;
-+  live_result_t result = parse_value(json, strlen(json), &prior);
++  live_result_t result = parse_value(json, strlen(json), JSON_DOCUMENT, &prior);
 +  if (result == LIVE_OK && !cJSON_IsArray(prior))
 +    result = LIVE_INVALID_ARGUMENT;
 +  cJSON *input = cJSON_GetObjectItemCaseSensitive(session, "input");
@@ -82,7 +77,7 @@ index 1d37f79..41e374e 100644
  static live_result_t copy_json(const cJSON *root, char *out, size_t capacity) {
    char *encoded = cJSON_PrintUnformatted(root);
    if (!encoded)
-@@ -178,9 +195,12 @@ live_result_t live_session_create(const live_config_t *config,
+@@ -195,9 +212,12 @@ live_result_t live_session_create(const live_config_t *config,
        (config->model && !text_fits(config->model, 127)) ||
        (config->instructions && strlen(config->instructions) > 4096) ||
        (config->voice && !text_fits(config->voice, 63)) ||
@@ -95,7 +90,7 @@ index 1d37f79..41e374e 100644
        (config->responses_instructions &&
         strlen(config->responses_instructions) > 4096) ||
        (config->responses_tools_json &&
-@@ -191,6 +211,7 @@ live_result_t live_session_create(const live_config_t *config,
+@@ -208,6 +228,7 @@ live_result_t live_session_create(const live_config_t *config,
          config->idle_timeout_s > LIVE_MAX_IDLE_TIMEOUT_S)) ||
        (!config->responses_model &&
         (config->responses_service_tier || config->responses_instructions ||
@@ -103,7 +98,7 @@ index 1d37f79..41e374e 100644
          config->responses_web_search || config->responses_tools_json)))
      return LIVE_INVALID_ARGUMENT;
    if (config->responses_tools_json) {
-@@ -225,6 +246,10 @@ live_result_t live_session_create(const live_config_t *config,
+@@ -242,6 +263,10 @@ live_result_t live_session_create(const live_config_t *config,
      if (!output || !cJSON_AddStringToObject(output, "voice", config->voice))
        goto oom;
    }
@@ -114,7 +109,7 @@ index 1d37f79..41e374e 100644
    if (config->wake_on_speech) {
      cJSON *wake = cJSON_AddObjectToObject(s->config, "wake_policy");
      if (!wake || !cJSON_AddStringToObject(wake, "type", "speech") ||
-@@ -247,6 +272,13 @@ live_result_t live_session_create(const live_config_t *config,
+@@ -264,6 +289,13 @@ live_result_t live_session_create(const live_config_t *config,
          !cJSON_AddStringToObject(responses, "service_tier",
                                   config->responses_service_tier))
        goto oom;
@@ -128,7 +123,7 @@ index 1d37f79..41e374e 100644
      if (config->responses_instructions) {
        const char *instructions = config->responses_instructions;
        const char prefix[] = "gpt-6.2-"; // Includes dated snapshots.
-@@ -286,6 +318,14 @@ live_result_t live_session_create(const live_config_t *config,
+@@ -304,6 +336,14 @@ live_result_t live_session_create(const live_config_t *config,
        }
      }
    }
@@ -143,7 +138,7 @@ index 1d37f79..41e374e 100644
    *out = s;
    return LIVE_OK;
  oom:
-@@ -501,20 +541,20 @@ live_result_t live_session_mute(live_session_t *s, bool muted) {
+@@ -535,20 +575,20 @@ live_result_t live_session_mute(live_session_t *s, bool muted) {
                                 : "session.input_audio.unmute");
  }
  
@@ -168,7 +163,7 @@ index 1d37f79..41e374e 100644
        !cJSON_AddStringToObject(root, "event_id", id) ||
        !cJSON_AddNullToObject(root, "delegation_id") ||
        !cJSON_AddStringToObject(root, "content", text)) {
-@@ -532,6 +572,15 @@ live_result_t live_session_commentary(live_session_t *s, const char *text) {
+@@ -566,6 +606,15 @@ live_result_t live_session_commentary(live_session_t *s, const char *text) {
    return status == 0 ? LIVE_OK : LIVE_SEND_ERROR;
  }
  
@@ -184,8 +179,17 @@ index 1d37f79..41e374e 100644
  static bool responses_enabled(const live_session_t *s) {
    const char *type =
        s ? string_field(field(s->config, "delegation"), "type") : NULL;
+@@ -590,7 +639,7 @@ live_result_t live_session_response_item(live_session_t *s, const char *json,
+   }
+   cJSON_Delete(item);
+   // Preserve the validated item instead of creating another copy of a large
+-  // base64 image in cJSON's serializer. Outgoing items retain the smaller limit.
++  // base64 image in cJSON's serializer. Outgoing items keep LIVE_MAX_JSON_BYTES.
+   char prefix[128];
+   int n =
+       snprintf(prefix, sizeof(prefix),
 diff --git a/components/live_esp32/include/live_esp32.h b/components/live_esp32/include/live_esp32.h
-index 8f22ca0..cd0a469 100644
+index e1c522a..7222e80 100644
 --- a/components/live_esp32/include/live_esp32.h
 +++ b/components/live_esp32/include/live_esp32.h
 @@ -1,6 +1,7 @@
@@ -210,7 +214,7 @@ index 8f22ca0..cd0a469 100644
  } live_esp32_config_t;
  typedef enum {
    LIVE_STARTUP_CONTROL,
-@@ -119,6 +127,7 @@ typedef struct {
+@@ -123,6 +131,7 @@ typedef struct {
    uint32_t control_cycle_max_us, control_cycle_over_20ms;
    uint32_t peer_send_max_us, peer_send_over_20ms;
    uint32_t encode_max_us, decode_max_us, playback_wait_timeouts;
@@ -218,7 +222,7 @@ index 8f22ca0..cd0a469 100644
    uint32_t rx_queue_age_max_us, speaker_write_max_us;
    uint32_t speaker_dma_empty_events, playout_rebuffers, playout_target_ms;
    uint32_t decoded_peak, decoded_near_full_scale_samples;
-@@ -148,10 +157,20 @@ typedef struct {
+@@ -152,10 +161,20 @@ typedef struct {
    bool standby;
    /* Audio frames accepted by UDP after a temporary local queue rejection. */
    uint32_t send_recovered;
@@ -239,13 +243,15 @@ index 8f22ca0..cd0a469 100644
  /* Three-second local microphone/speaker diagnostic; creates no API session. */
  esp_err_t live_esp32_audio_test(void);
  /* Local Opus/playback test with deterministic receive jitter; no API session.
-@@ -170,7 +189,17 @@ esp_err_t live_esp32_peer_test(void);
+@@ -174,9 +193,19 @@ esp_err_t live_esp32_peer_test(void);
   * tests log timing only. Never emits image bytes during voice playback. */
  esp_err_t live_esp32_photo_test(void);
  void live_esp32_stop(void);
 +/* Abandon a session whose server is out of reach. It ends at once as a lost
 + * connection, without waiting for session.closed. */
 +void live_esp32_abort(void);
+ /* Each accepted start begins unmuted. A mute after that call applies to the
+  * whole session, including while it is still connecting. */
  void live_esp32_mute(bool muted);
 +/* The user's camera switch, kept across sessions and on by default. While off,
 + * no video is sent and capture_photo is refused; the voice goes on. */
@@ -284,10 +290,10 @@ index 5dffeee..0cfa65f 100644
    char frontend_model[128], backend_model[128];
  } live_usage_t;
 diff --git a/components/live_esp32/live_esp32.cpp b/components/live_esp32/live_esp32.cpp
-index 458e87e..0a0c2d8 100644
+index bbdef7c..409db8a 100644
 --- a/components/live_esp32/live_esp32.cpp
 +++ b/components/live_esp32/live_esp32.cpp
-@@ -41,6 +41,8 @@
+@@ -44,6 +44,8 @@
  namespace {
  constexpr char TAG[] = "LiveVoice";
  constexpr int RATE = 24000, SAMPLES = RATE / 50, PACKET_BYTES = 1500;
@@ -296,29 +302,29 @@ index 458e87e..0a0c2d8 100644
  // Preserve the decoder's original stack headroom in addition to the PCM
  // reserve.
  constexpr uint32_t PLAYBACK_STACK = 32 * 1024 + sizeof(live_audio::Prebuffer);
-@@ -60,6 +62,9 @@ std::atomic<bool> test_jitter{false}, playout_buffer_enabled{true};
- std::atomic<bool> test_burst{false};
+@@ -64,14 +66,20 @@ std::atomic<bool> test_burst{false};
  std::atomic<bool> test_peer{false};
  std::atomic<bool> request_pending{false}, preconnect_enabled{false};
+ std::atomic<bool> preconnect_touched{false};
 +// Prior messages for a replacement session. Written only while holding the
 +// start gate, before request_pending is published.
 +std::string resume_input;
  // Availability and generation share one atomic so a rapid disconnect/reconnect
  // cannot make a socket from the previous network look current.
  std::atomic<uint32_t> network_generation{0};
-@@ -67,7 +72,10 @@ live_https::Preconnect<live_https::TlsTransport> preconnection;
+ live_https::Preconnect<live_https::TlsTransport> preconnection;
  using PreconnectState = decltype(preconnection)::State;
  std::atomic<bool> preconnect_ready{false}, preconnect_pending{false};
- std::atomic<bool> initialized{false}, starting{false}, stop{false},
--    muted{false};
-+    muted{false}, camera_on{true};
+-std::atomic<bool> initialized{false}, stop{false};
++std::atomic<bool> initialized{false}, stop{false}, camera_on{true};
+ live_voice::SessionControl controls;
 +// A fact waiting for the frontend. The text is protected by status_lock.
 +char note[LIVE_MAX_THINKING_BYTES + 1];
 +std::atomic<bool> note_waiting{false};
  std::atomic<bool> audio_running{false}, capture_done{true}, playback_done{true};
  std::atomic<bool> connected{false}, failed{false};
  TaskHandle_t controller = nullptr;
-@@ -98,6 +106,7 @@ live_session_t *session = nullptr;
+@@ -102,6 +110,7 @@ live_session_t *session = nullptr;
  uint16_t stream_id = 0;
  bool channel_open = false;
  bool first_audio_received = false;
@@ -326,16 +332,17 @@ index 458e87e..0a0c2d8 100644
  int64_t requested_at_us = 0, startup_origin_us = 0;
  constexpr const char *STARTUP_NAMES[] = {
      "controller",      "peer_created",   "offer_ready",
-@@ -273,7 +282,7 @@ void publish_photo_job() {
+@@ -278,7 +287,8 @@ void publish_photo_job() {
  void service_video(bool awake) {
    if (!config.capture_video)
      return;
--  const bool enabled = awake && !stop && !failed && !muted;
-+  const bool enabled = awake && camera_on && !stop && !failed && !muted;
+-  const bool enabled = awake && !stop && !failed && !controls.muted();
++  const bool enabled =
++      awake && camera_on && !stop && !failed && !controls.muted();
    if (enabled != video.active) {
      video.active = enabled;
      ++video.epoch;
-@@ -328,21 +337,41 @@ void service_video(bool awake) {
+@@ -333,21 +343,41 @@ void service_video(bool awake) {
    xTaskNotifyGive(photo_task);
  }
  
@@ -378,7 +385,7 @@ index 458e87e..0a0c2d8 100644
        send_us = esp_timer_get_time() - began;
        if (result != LIVE_OK)
          error("Client tool result could not be sent");
-@@ -400,7 +429,9 @@ void service_photos() {
+@@ -405,7 +435,9 @@ void service_photos() {
      snprintf(photo_job.call_id, sizeof(photo_job.call_id), "%s", call->id);
      photo_job.error = call->error;
      if (!photo_job.error && photo_job.is_photo) {
@@ -389,10 +396,12 @@ index 458e87e..0a0c2d8 100644
          photo_job.error = "Camera capture limit reached. Start a new session "
                            "for more photos.";
        else
-@@ -496,9 +527,14 @@ void event(void *, const char *type, const char *json, size_t length) {
+@@ -517,8 +549,13 @@ void event(void *, const char *type, const char *json, size_t length,
+   } else if (!strcmp(type, "session.closed") ||
               !strcmp(type, "session.usage.updated")) {
-     cJSON *root = cJSON_ParseWithLength(json, length);
      publish_usage(type, root);
+-    if (!strcmp(type, "session.closed"))
+-      message("Session ended");
 +    if (!strcmp(type, "session.closed")) {
 +      const auto *reason = cJSON_GetObjectItemCaseSensitive(root, "reason");
 +      char text[64];
@@ -400,14 +409,11 @@ index 458e87e..0a0c2d8 100644
 +               cJSON_IsString(reason) ? reason->valuestring : "");
 +      message(text);
 +    }
-     cJSON_Delete(root);
--    if (!strcmp(type, "session.closed"))
--      message("Session ended");
    } else if (!strcmp(type, "session.delegation.created") &&
               !tools_json.empty()) {
      const auto previous_generation = photo_batch ? photo_batch->generation : 0;
-@@ -515,7 +551,19 @@ void event(void *, const char *type, const char *json, size_t length) {
-     // Server error envelopes contain no API key; keep diagnostics bounded.
+@@ -533,7 +570,19 @@ void event(void *, const char *type, const char *json, size_t length,
+     // Error payloads may contain sensitive details. Bound the diagnostic.
      ESP_LOGE(TAG, "Live error: %.*s",
               static_cast<int>(std::min(length, size_t(1500))), json);
 -    error("Live API error - see USB log");
@@ -426,18 +432,8 @@ index 458e87e..0a0c2d8 100644
 +    }
    } else if (!strcmp(type, "response.event")) {
      const auto previous_generation = photo_batch ? photo_batch->generation : 0;
-     cJSON *root = cJSON_ParseWithLength(json, length);
-@@ -609,7 +657,8 @@ void event(void *, const char *type, const char *json, size_t length) {
-       portEXIT_CRITICAL(&status_lock);
-       if (woke && live_session_state(session) == LIVE_ACTIVE && !stop)
-         inference_status();
--      ESP_LOGI(TAG, "%s: %s", type, delta->valuestring);
-+      // Conversation text is private; the application shows it on screen.
-+      ESP_LOGI(TAG, "%s: %u bytes", type, unsigned(strlen(delta->valuestring)));
-     }
-     cJSON_Delete(root);
-   } else {
-@@ -641,6 +690,7 @@ void on_sctp_close(void *) { error("Live data channel closed"); }
+     publish_usage(type, root);
+@@ -629,6 +678,7 @@ void on_sctp_close(void *) { error("Live data channel closed"); }
  void on_data(char *data, size_t size, void *, uint16_t sid) {
    if (!size)
      return;
@@ -445,7 +441,7 @@ index 458e87e..0a0c2d8 100644
    // Incoming data proves DCEP completion; lookup also confirms the expected
    // label.
    const char *label = peer_connection_lookup_sid_label(peer, sid);
-@@ -666,7 +716,7 @@ void on_audio(uint8_t *data, size_t size, void *) {
+@@ -656,7 +706,7 @@ void on_audio(uint8_t *data, size_t size, void *) {
      mark_startup(LIVE_STARTUP_FIRST_AUDIO_RX);
    }
    Packet p{};
@@ -454,7 +450,7 @@ index 458e87e..0a0c2d8 100644
    p.size = size;
    memcpy(p.data, data, size);
    bool dropped = xQueueSend(rx, &p, 0) != pdTRUE;
-@@ -683,6 +733,7 @@ void capture(void *) {
+@@ -673,6 +723,7 @@ void capture(void *) {
    int16_t pcm[SAMPLES];
    Packet packet{};
    uint32_t capture_timestamp = 0;
@@ -462,15 +458,11 @@ index 458e87e..0a0c2d8 100644
    while (audio_running) {
      if (!connected) {
        vTaskDelay(pdMS_TO_TICKS(10));
-@@ -698,25 +749,33 @@ void capture(void *) {
+@@ -688,24 +739,33 @@ void capture(void *) {
      portENTER_CRITICAL(&status_lock);
      status.mic_peak = peak;
      portEXIT_CRITICAL(&status_lock);
--    if (muted)
-+    // After Stop, the session may take seconds to finish. Send only silence.
-+    const bool silent = !peak || muted || stop;
-+    if (silent)
-       memset(pcm, 0, sizeof(pcm));
+-    controls.silence_if_muted(pcm);
 -    esp_audio_enc_in_frame_t in{};
 -    in.buffer = reinterpret_cast<uint8_t *>(pcm);
 -    in.len = sizeof(pcm);
@@ -482,6 +474,10 @@ index 458e87e..0a0c2d8 100644
 -        out.encoded_bytes <= 0) {
 -      error("Opus encode failed");
 -      break;
++    // After Stop, the session may take seconds to finish. Send only silence.
++    const bool silent = !peak || controls.muted() || stop;
++    if (silent)
++      memset(pcm, 0, sizeof(pcm));
 +    // Silence always becomes the same tiny packet. While the microphone is
 +    // muted or gated, send that one again instead of encoding.
 +    if (!(silent && was_silent && packet.size <= SILENT_BYTES)) {
@@ -513,7 +509,7 @@ index 458e87e..0a0c2d8 100644
      packet.capture_timestamp = capture_timestamp;
      // Advance for every captured frame, including ones dropped by the queue.
      // Opus RTP uses 48 kHz even though this board captures at 24 kHz.
-@@ -812,6 +871,8 @@ void playback(void *) {
+@@ -801,6 +861,8 @@ void playback(void *) {
        break;
      }
      const uint32_t decode_us = esp_timer_get_time() - decode_start;
@@ -522,7 +518,7 @@ index 458e87e..0a0c2d8 100644
      size_t samples = out.decoded_size / sizeof(int16_t);
      uint32_t peak = 0, clipped = 0;
      for (size_t i = 0; i < samples; ++i) {
-@@ -821,6 +882,7 @@ void playback(void *) {
+@@ -810,6 +872,7 @@ void playback(void *) {
      }
      portENTER_CRITICAL(&status_lock);
      status.decode_max_us = std::max(status.decode_max_us, decode_us);
@@ -530,7 +526,7 @@ index 458e87e..0a0c2d8 100644
      status.rx_queue_age_max_us =
          std::max(status.rx_queue_age_max_us,
                   uint32_t(decode_start - packet.received_at_us));
-@@ -1126,10 +1188,12 @@ bool open_codecs() {
+@@ -1115,10 +1178,12 @@ bool open_codecs() {
    enc.sample_rate = RATE;
    enc.channel = ESP_AUDIO_MONO;
    enc.bits_per_sample = ESP_AUDIO_BIT16;
@@ -546,7 +542,7 @@ index 458e87e..0a0c2d8 100644
    enc.enable_fec = false;
    enc.enable_dtx = false;
    enc.enable_vbr = true;
-@@ -1176,9 +1240,10 @@ bool open_audio() {
+@@ -1165,9 +1230,10 @@ bool open_audio() {
      error("Microphone task allocation failed");
      return false;
    }
@@ -558,7 +554,7 @@ index 458e87e..0a0c2d8 100644
            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
      playback_done = true;
      error("Speaker task allocation failed");
-@@ -1197,7 +1262,9 @@ bool prepare_transport(uint32_t network) {
+@@ -1186,7 +1252,9 @@ bool prepare_transport(uint32_t network) {
    cfg.wake_on_speech = config.wake_on_speech;
    cfg.idle_timeout_s = config.idle_timeout_s;
    cfg.responses_tools_json = tools_json.empty() ? nullptr : tools_json.c_str();
@@ -569,16 +565,16 @@ index 458e87e..0a0c2d8 100644
    cfg.instructions =
        config.responses_web_search
            ? "You are a friendly voice assistant on a small handheld device. "
-@@ -1214,6 +1281,8 @@ bool prepare_transport(uint32_t network) {
+@@ -1203,6 +1271,8 @@ bool prepare_transport(uint32_t network) {
              "when needed.";
    if (config.instructions)
      cfg.instructions = config.instructions;
 +  if (config.before_offer)
 +    config.before_offer(config.context, &cfg);
    cfg.send = send_event;
-   cfg.on_event = event;
    if (live_session_create(&cfg, &session) != LIVE_OK) {
-@@ -1316,6 +1385,7 @@ void run_session() {
+     error("Session allocation failed");
+@@ -1303,6 +1373,7 @@ void run_session() {
      photo_batch->clear();
    ++tool_epoch;
    photo_attempts = tool_attempts = 0;
@@ -586,7 +582,7 @@ index 458e87e..0a0c2d8 100644
    startup_origin_us = requested_at_us;
    stream_id = 0;
    usage.reset(config.model, config.responses_model);
-@@ -1327,7 +1397,10 @@ void run_session() {
+@@ -1314,7 +1385,10 @@ void run_session() {
                       phase == PhotoPhase::reserved;
    status.photo_busy = false; // An active diagnostic owns the Start gate.
    status.usage = usage.snapshot;
@@ -596,9 +592,9 @@ index 458e87e..0a0c2d8 100644
 +  else
 +    live_captions::seal(transcripts);
    status.transcript_revision = transcripts.revision;
-   status.busy = true;
    status.network_required = true;
-@@ -1340,7 +1413,8 @@ void run_session() {
+   status.startup_available = true;
+@@ -1326,7 +1400,8 @@ void run_session() {
    message("Preparing voice");
    bool audio_claimed = false;
    bool retrying_audio = false;
@@ -608,7 +604,7 @@ index 458e87e..0a0c2d8 100644
    if (!use_ticket) {
      discard_preparation();
      if (!prepare_transport(network_generation.load()))
-@@ -1363,6 +1437,7 @@ void run_session() {
+@@ -1349,6 +1424,7 @@ void run_session() {
      if (!open_audio())
        goto cleanup;
      mark_startup(LIVE_STARTUP_AUDIO_READY);
@@ -616,16 +612,16 @@ index 458e87e..0a0c2d8 100644
      bool applied_mute = false;
      live_voice::StartupGreeting greeting;
      bool closing = false;
-@@ -1382,7 +1457,7 @@ void run_session() {
+@@ -1368,7 +1444,7 @@ void run_session() {
            ++status.control_cycle_over_20ms;
          portEXIT_CRITICAL(&status_lock);
        }
--      if (video.active && (stop || muted))
-+      if (video.active && (stop || muted || !camera_on))
+-      if (video.active && (stop || controls.muted()))
++      if (video.active && (stop || controls.muted() || !camera_on))
          service_video(false);
        if (peer_connection_loop(peer) < 0)
          failed = true;
-@@ -1399,7 +1474,12 @@ void run_session() {
+@@ -1385,7 +1461,12 @@ void run_session() {
          }
        }
        const uint32_t poll_us = esp_timer_get_time() - poll_start;
@@ -638,7 +634,7 @@ index 458e87e..0a0c2d8 100644
        status.peer_poll_max_us = std::max(status.peer_poll_max_us, poll_us);
        if (poll_us > 20000)
          ++status.peer_poll_over_20ms;
-@@ -1438,6 +1518,16 @@ void run_session() {
+@@ -1424,6 +1505,16 @@ void run_session() {
        if (greeting_result != LIVE_OK)
          ESP_LOGW(TAG, "Startup greeting send failed: %d; no automatic retry",
                   int(greeting_result));
@@ -652,23 +648,22 @@ index 458e87e..0a0c2d8 100644
 +        if (result != LIVE_OK)
 +          ESP_LOGW(TAG, "Note was not sent: %d", int(result));
 +      }
-       const bool requested_mute = muted.load();
+       const bool requested_mute = controls.muted();
        if (!closing && state == LIVE_ACTIVE && requested_mute != applied_mute) {
          if (live_session_mute(session, requested_mute) == LIVE_OK) {
-@@ -1950,10 +2040,11 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
+@@ -1932,9 +2023,10 @@ esp_err_t live_esp32_init(const live_esp32_config_t *cfg) {
    message("Ready - tap Start");
    return ESP_OK;
  }
 -esp_err_t live_esp32_start(void) {
 +static esp_err_t start_session(const char *input_json) {
-   bool expected = false;
-   if (!initialized || !starting.compare_exchange_strong(expected, true))
+   if (!initialized || !controls.try_start())
      return ESP_ERR_INVALID_STATE;
 +  resume_input = input_json;
    stop = false;
    test_audio = false;
    test_jitter = false;
-@@ -1963,6 +2054,11 @@ esp_err_t live_esp32_start(void) {
+@@ -1944,6 +2036,11 @@ esp_err_t live_esp32_start(void) {
    xSemaphoreGive(control_wake);
    return ESP_OK;
  }
@@ -678,9 +673,9 @@ index 458e87e..0a0c2d8 100644
 +                                   : ESP_ERR_INVALID_ARG;
 +}
  esp_err_t live_esp32_audio_test(void) {
-   bool expected = false;
-   if (!initialized || !starting.compare_exchange_strong(expected, true))
-@@ -2014,11 +2110,34 @@ void live_esp32_stop(void) {
+   if (!initialized || !controls.try_diagnostic())
+     return ESP_ERR_INVALID_STATE;
+@@ -1992,11 +2089,34 @@ void live_esp32_stop(void) {
    if (initialized)
      xSemaphoreGive(control_wake);
  }
@@ -693,7 +688,7 @@ index 458e87e..0a0c2d8 100644
 +  xSemaphoreGive(control_wake);
 +}
  void live_esp32_mute(bool value) {
-   muted = value;
+   controls.set_muted(value);
    if (initialized)
      xSemaphoreGive(control_wake);
  }

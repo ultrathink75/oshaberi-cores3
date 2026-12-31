@@ -6,7 +6,7 @@
 
 | 場所 | もとになったもの | ライセンス |
 | --- | --- | --- |
-| `sdk.patch`<br>`app/main` の `Audio.cpp`、`Camera.cpp`、`Video.cpp`、`VideoColor.hpp` と、ほかのファイルの一部<br>`app` のビルドの設定ファイル | [openai-live-esp32](https://github.com/openai/openai-live-esp32)（`4d7aacd`）<br>Copyright 2026 OpenAI | [Apache License 2.0](LICENSE)<br>[もとのNOTICE](licenses/openai-live-esp32-NOTICE.txt) |
+| `sdk.patch`<br>`app/main` の `Audio.cpp`、`Camera.cpp`、`Video.cpp`、`VideoColor.hpp` と、ほかのファイルの一部<br>`app` のビルドの設定ファイル | [openai-live-esp32](https://github.com/openai/openai-live-esp32)（`451481a`）<br>Copyright 2026 OpenAI | [Apache License 2.0](LICENSE)<br>[もとのNOTICE](licenses/openai-live-esp32-NOTICE.txt) |
 | `sdk.patch` のうち、`packages/peer` への変更 | 上のサンプルが使っている [libpeer](https://github.com/sepfy/libpeer)<br>Copyright (c) 2021 sepfy | [MIT](licenses/libpeer-LICENSE.txt) |
 | `app/main/noto_sans_jp.c` | [Noto Sans JP](https://github.com/notofonts/noto-cjk) Medium 2.004 の一部を、LVGL用に変換したもの<br>© 2014-2021 Adobe | [SIL Open Font License 1.1](licenses/NotoSansJP-OFL.txt) |
 | `app/main/camera_icons.c` | [Font Awesome Free](https://fontawesome.com) 5.9.0 の2文字を、LVGL用に変換したもの<br>Copyright (c) 2022 Fonticons, Inc. | [SIL Open Font License 1.1](licenses/FontAwesome-LICENSE.txt) |

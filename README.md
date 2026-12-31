@@ -121,6 +121,7 @@ OpenAIのAPIの料金がかかります。2026年12月26日の時点では、映
 
 - [docs/usage.md](docs/usage.md)：使い方、設定、料金、困ったとき
 - [docs/develop.md](docs/develop.md)：ソースの説明、直し方
+- [docs/changes.md](docs/changes.md)：もとのサンプルから変えたところ、工夫したところ
 
 ## ライセンス
 

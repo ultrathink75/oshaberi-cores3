@@ -105,7 +105,12 @@ lv_obj_t *alarm; // 時間になったことを知らせる画面。出してい
 bool video_wanted = true; // 字幕だけでなく、映像も出すか
 bool in_talk = false;     // 映像と字幕を出しているところか
 bool warning = false;     // もうすぐ止めると知らせているところか
-std::atomic<bool> camera_pressed{false}, alarm_touched{false};
+std::atomic<bool> alarm_touched{false};
+// ボタンは、指を離したときに働く。押している間に、AIがカメラを切ったり、Wi-Fiの
+// 様子が変わったりすると、押したときの見た目と逆のことをしてしまう。
+// そうならないように、押したときの様子を覚えておく。
+bool camera_was_on = false, consent_was_shown = false;
+std::atomic<int> camera_wanted{-1}; // ボタンで選ばれた、カメラの入り切り。なければ -1
 std::atomic<uint32_t> untouched_ms{0};
 std::atomic<uint32_t> beats{0}; // 画面を描く処理が動いている間、増え続ける数
 live_transcript_t *snapshot; // 大きいので、screen_init() で外付けのメモリに置く
@@ -343,6 +348,11 @@ int count_lines(const char *text) {
                    LV_TEXT_FLAG_NONE);
   return (size.y + NOTICE_SPACE) / (LINE_HEIGHT + NOTICE_SPACE);
 }
+// 大きいボタンが、「スマホで同意」になっているか。
+bool consent_shown() {
+  char name[33];
+  return wifi_state(name) == WifiState::CONSENT;
+}
 void touch_screen(lv_event_t *) {
   // 知らせを消すためにさわったときは、そのままにする。
   if (in_talk && settings.uses_camera() && !warning)
@@ -351,8 +361,9 @@ void touch_screen(lv_event_t *) {
 // カメラのボタンが押されたとき、AIがカメラを切ったとき、モードを替えたときに、
 // 映像を送るか送らないかを切りかえる。
 void update_camera() {
-  if (camera_pressed.exchange(false)) {
-    settings.camera = !settings.camera;
+  if (const int wanted = camera_wanted.exchange(-1);
+      wanted >= 0 && wanted != settings.camera) {
+    settings.camera = wanted;
     settings_save();
   }
   static int drawn = -1;
@@ -593,12 +604,16 @@ void screen_init() {
   show(canvas, false);
 
   button = new_button(screen, 0, 0, 0, BIG, GREEN, [](lv_event_t *) {
-    char name[33];
-    if (wifi_state(name) == WifiState::CONSENT)
+    if (consent_shown() != consent_was_shown)
+      return; // 押している間に、ボタンの意味が変わった
+    if (consent_was_shown)
       wifi_pages_consent();
     else
       talk_start();
   });
+  lv_obj_add_event_cb(
+      button, [](lv_event_t *) { consent_was_shown = consent_shown(); },
+      LV_EVENT_PRESSED, nullptr);
   button_text = lv_label_create(button);
   end_button = new_button(screen, 8, 156, 96, BIG, WHITE,
                           [](lv_event_t *) { talk_end(); }, "終わる");
@@ -613,7 +628,10 @@ void screen_init() {
                             [](lv_event_t *) { talk_pause(); });
   lv_obj_center(new_icon(pause_button, RED, LV_SYMBOL_PAUSE));
   camera_button = new_button(screen, 217, 5, SMALL, 40, WHITE,
-                             [](lv_event_t *) { camera_pressed = true; });
+                             [](lv_event_t *) { camera_wanted = !camera_was_on; });
+  lv_obj_add_event_cb(
+      camera_button, [](lv_event_t *) { camera_was_on = settings.camera; },
+      LV_EVENT_PRESSED, nullptr);
   camera_icon = lv_label_create(camera_button);
   lv_obj_set_style_text_font(camera_icon, &camera_icons, 0);
   lv_obj_center(camera_icon);

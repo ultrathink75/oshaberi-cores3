@@ -12,7 +12,7 @@
 set -euo pipefail
 
 SDK_URL=https://github.com/openai/openai-live-esp32
-SDK_COMMIT=4d7aacd963479d09f14b685946e8e4d0c42b8fa2
+SDK_COMMIT=451481a016879d8263a62089fc7bbc002baef852
 IDF_VERSION=v5.5.6
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -39,6 +39,8 @@ echo "OpenAIのサンプルを用意しています…"
 mkdir -p "$WORK"
 [ -d "$SDK/.git" ] || git clone --quiet --no-checkout "$SDK_URL" "$SDK"
 cd "$SDK"
+# 前に取ってきたサンプルに、新しい版がまだなければ、取ってくる。
+git cat-file -e "$SDK_COMMIT^{commit}" 2>/dev/null || git fetch --quiet origin
 # 変更がもう入っていれば、何もしない。毎回入れ直すと、ビルドに時間がかかる。
 if [ "$(git rev-parse HEAD)" != "$SDK_COMMIT" ] || ! git apply --reverse --check "$HERE/sdk.patch" 2>/dev/null; then
     git checkout --quiet --force "$SDK_COMMIT"
